@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -35,6 +36,8 @@ import com.orgvoice.app.ui.theme.OrgVoiceTheme
 import com.orgvoice.app.worker.OfflineProcessingWorker
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -273,23 +276,38 @@ class MainActivity : ComponentActivity() {
         app.captureHistoryStore.addCapture(entry)
 
         if (isNetworkAvailable()) {
+            withContext(Dispatchers.Main) {
+                Toast.makeText(this@MainActivity, "Sending to Gemini...", Toast.LENGTH_SHORT).show()
+            }
             try {
                 val audioBytes = file.readBytes()
                 val result = geminiRepository.parseAudioToOrg(apiKey, modelName, audioBytes, file.name, "${durationSec}s")
                 
                 result.onSuccess { content ->
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(this@MainActivity, "Received and synced!", Toast.LENGTH_SHORT).show()
+                    }
                     app.orgFileManager.appendToInbox(content, app.settingsDataStore.targetFilename.first())
                     OrgzlySyncBroadcast.triggerSync(this@MainActivity)
                     app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.SYNCED)
                 }.onFailure {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(this@MainActivity, "API error. Queued.", Toast.LENGTH_LONG).show()
+                    }
                     app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.QUEUED, it.message)
                     enqueueOfflineWorker(file, durationMs, captureId, modelName)
                 }
             } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@MainActivity, "Processing error. Queued.", Toast.LENGTH_LONG).show()
+                }
                 enqueueOfflineWorker(file, durationMs, captureId, modelName)
                 app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.QUEUED, e.message)
             }
         } else {
+            withContext(Dispatchers.Main) {
+                Toast.makeText(this@MainActivity, "No network. Queued.", Toast.LENGTH_LONG).show()
+            }
             app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.QUEUED_NO_NETWORK)
             enqueueOfflineWorker(file, durationMs, captureId, modelName)
         }
