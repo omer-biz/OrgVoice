@@ -42,12 +42,16 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
+import com.orgvoice.app.data.local.CaptureEntry
+import com.orgvoice.app.data.local.CaptureStatus
 
 class WidgetRecordActivity : ComponentActivity() {
 
     private var audioService: AudioRecordingService? = null
     private var isBound = false
-    private var currentAudioFile: File? = null
+    private var currentAudioUri: android.net.Uri? = null
+    private var currentAudioFilename: String = ""
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -141,32 +145,61 @@ class WidgetRecordActivity : ComponentActivity() {
 
     private fun startRecording() {
         if (!isBound) return
+        val app = application as OrgVoiceApplication
         val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
-        val dir = File(filesDir, "recordings").apply { mkdirs() }
-        currentAudioFile = File(dir, "$timestamp.m4a")
-        audioService?.startRecording(android.net.Uri.fromFile(currentAudioFile!!))
+        currentAudioFilename = "$timestamp.m4a"
+        lifecycleScope.launch {
+            val uri = app.orgFileManager.createAudioFile(currentAudioFilename)
+            if (uri != null) {
+                currentAudioUri = uri
+                audioService?.startRecording(uri)
+            } else {
+                Toast.makeText(this@WidgetRecordActivity, "Storage error. Please check settings.", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun stopRecording(cancel: Boolean = false) {
-        if (!isBound || currentAudioFile == null) return
+        if (!isBound || currentAudioUri == null) return
         audioService?.stopRecording()
         
         val durationMs = audioService?.recordingDurationMs?.value ?: 0L
         
         if (cancel) {
-            currentAudioFile?.delete()
-            currentAudioFile = null
+            currentAudioUri?.let { uri ->
+                androidx.documentfile.provider.DocumentFile.fromSingleUri(this, uri)?.delete()
+            }
+            currentAudioUri = null
             Toast.makeText(this, "Cancelled", Toast.LENGTH_SHORT).show()
         } else {
-            // Enqueue offline processing worker
-            val request = OneTimeWorkRequestBuilder<OfflineProcessingWorker>()
-                .setInputData(workDataOf(
-                    "audioFilePath" to currentAudioFile!!.absolutePath,
-                    "durationMs" to durationMs
-                ))
-                .build()
-            WorkManager.getInstance(this).enqueue(request)
-            Toast.makeText(this, "Audio saved for processing", Toast.LENGTH_SHORT).show()
+            val app = application as OrgVoiceApplication
+            lifecycleScope.launch {
+                val captureId = UUID.randomUUID().toString()
+                val durationSec = (durationMs / 1000).toInt()
+                val modelName = app.settingsDataStore.llmModel.first()
+
+                val entry = CaptureEntry(
+                    id = captureId,
+                    title = "New Voice Note",
+                    audioUri = currentAudioUri.toString(),
+                    orgContent = "",
+                    durationSeconds = durationSec,
+                    status = CaptureStatus.QUEUED
+                )
+                app.captureHistoryStore.addCapture(entry)
+                
+                val workId = OfflineProcessingWorker.enqueue(
+                    context = this@WidgetRecordActivity,
+                    audioUri = currentAudioUri!!,
+                    audioFilename = currentAudioFilename,
+                    durationSeconds = durationSec,
+                    captureId = captureId,
+                    modelName = modelName
+                )
+                app.captureHistoryStore.updateWorkRequestId(captureId, workId.toString())
+                
+                Toast.makeText(this@WidgetRecordActivity, "Audio saved for processing", Toast.LENGTH_SHORT).show()
+            }
         }
         
         lifecycleScope.launch {
