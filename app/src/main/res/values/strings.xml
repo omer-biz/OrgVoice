@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OrgVoice</string>
+    <string name="tile_label">OrgVoice Record</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_welcome_title">Welcome to OrgVoice</string>
+    <string name="onboarding_welcome_desc">Capture your ideas with voice, powered by AI.\nStructured Org-mode notes, instantly.</string>
+    <string name="onboarding_storage_title">Connect Your Orgzly Folder</string>
+    <string name="onboarding_storage_desc">Select the folder where Orgzly stores your .org files.\nOrgVoice will save notes and recordings here.</string>
+    <string name="onboarding_api_title">Set Up AI Processing</string>
+    <string name="onboarding_api_desc">Enter your Google Gemini API key to enable\nvoice-to-Org-mode parsing.</string>
+    <string name="onboarding_get_started">Get Started</string>
+    <string name="onboarding_next">Next</string>
+    <string name="onboarding_select_folder">Select Folder</string>
+
+    <!-- Record Screen -->
+    <string name="record_hold_to_record">Hold to Record</string>
+    <string name="record_recording">Recording…</string>
+    <string name="record_processing">Processing…</string>
+    <string name="record_release_to_stop">Release to Stop</string>
+    <string name="record_idle_subtitle">Press and hold the button to capture a voice note</string>
+
+    <!-- History -->
+    <string name="history_title">Recent Captures</string>
+    <string name="history_empty">No captures yet.\nHold the mic to record your first idea.</string>
+    <string name="history_status_synced">Synced</string>
+    <string name="history_status_queued">Queued</string>
+    <string name="history_status_processing">Processing</string>
+    <string name="history_deleted">Capture deleted</string>
+    <string name="history_undo">Undo</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_orgzly_folder">Orgzly Folder</string>
+    <string name="settings_orgzly_folder_desc">Select the root directory for your Org files</string>
+    <string name="settings_not_set">Not configured</string>
+    <string name="settings_api_key">Gemini API Key</string>
+    <string name="settings_api_key_desc">Your Google Gemini API key for voice processing</string>
+    <string name="settings_api_key_saved">API key saved</string>
+    <string name="settings_target_file">Target File</string>
+    <string name="settings_target_file_desc">Org file to append captures to</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_about">About OrgVoice</string>
+    <string name="settings_version">Version %1$s</string>
+
+    <!-- Snackbar / Toast -->
+    <string name="snackbar_added">✅ Added to inbox: %1$s</string>
+    <string name="snackbar_queued">📶 Offline — Queued for processing</string>
+    <string name="snackbar_error">❌ Error: %1$s</string>
+
+    <!-- Widget -->
+    <string name="widget_tap_to_record">Tap to Record</string>
+    <string name="widget_recording">Recording…</string>
+    <string name="widget_description">Quick voice capture to Org-mode</string>
+
+    <!-- Navigation -->
+    <string name="nav_record">Record</string>
+    <string name="nav_history">History</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_name">Audio Recording</string>
+    <string name="notification_channel_desc">Shows while recording audio</string>
+    <string name="notification_recording_title">OrgVoice</string>
+    <string name="notification_recording_text">Recording audio…</string>
+    <string name="notification_stop">Stop</string>
+</resources>

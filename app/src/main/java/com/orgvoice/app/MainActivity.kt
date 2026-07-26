@@ -1,0 +1,323 @@
+package com.orgvoice.app
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.orgvoice.app.data.local.CaptureEntry
+import com.orgvoice.app.data.local.CaptureStatus
+import com.orgvoice.app.data.local.ThemeMode
+import com.orgvoice.app.data.ai.GeminiRepository
+import com.orgvoice.app.service.AudioRecordingService
+import com.orgvoice.app.sync.OrgzlySyncBroadcast
+import com.orgvoice.app.ui.navigation.OrgVoiceApp
+import com.orgvoice.app.ui.theme.OrgVoiceTheme
+import com.orgvoice.app.worker.OfflineProcessingWorker
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+
+class MainActivity : ComponentActivity() {
+
+    private var audioService by androidx.compose.runtime.mutableStateOf<AudioRecordingService?>(null)
+    private var isBound = false
+    private var currentAudioFile: File? = null
+    
+    private var speechRecognizer: android.speech.SpeechRecognizer? = null
+    private val _liveTranscription = kotlinx.coroutines.flow.MutableStateFlow("")
+    val liveTranscription: kotlinx.coroutines.flow.StateFlow<String> = _liveTranscription
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            val binder = service as AudioRecordingService.LocalBinder
+            audioService = binder.getService()
+            isBound = true
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            audioService = null
+            isBound = false
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val app = application as OrgVoiceApplication
+        val geminiRepository = GeminiRepository()
+
+        Intent(this, AudioRecordingService::class.java).also { intent ->
+            bindService(intent, connection, Context.BIND_AUTO_CREATE)
+        }
+
+        if (android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
+            speechRecognizer = android.speech.SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer?.setRecognitionListener(object : android.speech.RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) {
+                    android.util.Log.e("OrgVoice", "SpeechRecognizer error: $error")
+                }
+                override fun onResults(results: Bundle?) {
+                    val matches = results?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)
+                    if (!matches.isNullOrEmpty()) {
+                        _liveTranscription.value = matches[0]
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val matches = partialResults?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)
+                    if (!matches.isNullOrEmpty()) {
+                        _liveTranscription.value = matches[0]
+                    }
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+        }
+
+        setContent {
+            OrgVoiceTheme {
+                val coroutineScope = rememberCoroutineScope()
+                
+                val onboardingCompleted by app.settingsDataStore.onboardingCompleted.collectAsState(initial = false)
+                val themeMode by app.settingsDataStore.themeMode.collectAsState(initial = ThemeMode.SYSTEM)
+                val captures by app.captureHistoryStore.getCaptures().collectAsState(initial = emptyList())
+                val folderUri by app.settingsDataStore.orgzlyTreeUri.collectAsState(initial = null)
+                val targetFilename by app.settingsDataStore.targetFilename.collectAsState(initial = "inbox.org")
+                val llmModel by app.settingsDataStore.llmModel.collectAsState(initial = "gemini-2.5-flash")
+                val apiKeyExists = remember { androidx.compose.runtime.mutableStateOf(app.secureKeyStore.hasApiKey()) }
+
+                val isRecording = audioService?.isRecording?.collectAsState()?.value ?: false
+                val amplitude = audioService?.amplitudeFlow?.collectAsState()?.value ?: 0f
+                val durationMs = audioService?.recordingDurationMs?.collectAsState()?.value ?: 0L
+                val liveTrans = liveTranscription.collectAsState().value
+
+                val amplitudes = remember { androidx.compose.runtime.mutableStateListOf<Float>() }
+                
+                androidx.compose.runtime.LaunchedEffect(isRecording) {
+                    if (!isRecording) {
+                        amplitudes.clear()
+                    }
+                }
+                
+                androidx.compose.runtime.LaunchedEffect(amplitude) {
+                    if (isRecording) {
+                        amplitudes.add(amplitude)
+                        if (amplitudes.size > 50) {
+                            amplitudes.removeAt(0)
+                        }
+                    }
+                }
+
+                val directoryLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocumentTree()
+                ) { uri ->
+                    uri?.let {
+                        contentResolver.takePersistableUriPermission(
+                            it,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        )
+                        coroutineScope.launch {
+                            app.settingsDataStore.setOrgzlyTreeUri(it.toString())
+                        }
+                    }
+                }
+
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val permissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) { }
+
+                OrgVoiceApp(
+                    isOnboardingCompleted = onboardingCompleted,
+                    isRecording = isRecording,
+                    isProcessing = false, // Todo: calculate processing from captures
+                    amplitudes = amplitudes,
+                    recordingDurationMs = durationMs,
+                    liveTranscription = liveTrans,
+                    onRecordStart = {
+                        android.util.Log.d("OrgVoice", "onRecordStart triggered!")
+                        val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        val hasNotification = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        
+                        android.util.Log.d("OrgVoice", "hasMic: $hasMic, hasNotification: $hasNotification")
+                        if (hasMic && hasNotification) {
+                            _liveTranscription.value = ""
+                            val speechIntent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                            }
+                            speechRecognizer?.startListening(speechIntent)
+
+                            val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
+                            val dir = File(filesDir, "recordings").apply { mkdirs() }
+                            currentAudioFile = File(dir, "$timestamp.m4a")
+                            android.util.Log.d("OrgVoice", "AudioService bound: ${audioService != null}")
+                            audioService?.startRecording(android.net.Uri.fromFile(currentAudioFile!!))
+                        } else {
+                            val permissionsToRequest = mutableListOf(Manifest.permission.RECORD_AUDIO)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                permissionsToRequest.add(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            permissionLauncher.launch(permissionsToRequest.toTypedArray())
+                        }
+                    },
+                    onRecordStop = {
+                        speechRecognizer?.stopListening()
+                        if (audioService?.isRecording?.value == true) {
+                            audioService?.stopRecording()
+                        }
+                        val capturedFile = currentAudioFile
+                        val finalDuration = audioService?.recordingDurationMs?.value ?: 0L
+                        
+                        if (capturedFile != null) {
+                            coroutineScope.launch {
+                                processRecording(
+                                    app,
+                                    geminiRepository,
+                                    capturedFile,
+                                    finalDuration,
+                                    llmModel
+                                )
+                            }
+                        }
+                    },
+                    onRecordCancel = {
+                        speechRecognizer?.cancel()
+                        _liveTranscription.value = ""
+                        if (audioService?.isRecording?.value == true) {
+                            audioService?.stopRecording()
+                        }
+                        currentAudioFile?.delete()
+                        currentAudioFile = null
+                    },
+                    captures = captures,
+                    playerManager = app.audioPlayerManager,
+                    onDeleteCapture = { id -> 
+                        coroutineScope.launch { app.captureHistoryStore.deleteCapture(id) }
+                    },
+                    folderUri = folderUri,
+                    targetFilename = targetFilename,
+                    apiKeyExists = apiKeyExists.value,
+                    themeMode = themeMode,
+                    llmModel = llmModel,
+                    isOrgzlyInstalled = OrgzlySyncBroadcast.isOrgzlyInstalled(this),
+                    onSelectFolder = { directoryLauncher.launch(null) },
+                    onSaveApiKey = { key ->
+                        app.secureKeyStore.saveApiKey(key)
+                        apiKeyExists.value = true
+                    },
+                    onTargetFilenameChanged = { name ->
+                        coroutineScope.launch { app.settingsDataStore.setTargetFilename(name) }
+                    },
+                    onThemeModeChanged = { mode ->
+                        coroutineScope.launch { app.settingsDataStore.setThemeMode(mode) }
+                    },
+                    onLlmModelChanged = { model ->
+                        coroutineScope.launch { app.settingsDataStore.setLlmModel(model) }
+                    },
+                    onCompleteOnboarding = {
+                        coroutineScope.launch { app.settingsDataStore.setOnboardingCompleted(true) }
+                    }
+                )
+            }
+        }
+    }
+
+    private suspend fun processRecording(
+        app: OrgVoiceApplication,
+        geminiRepository: GeminiRepository,
+        file: File,
+        durationMs: Long,
+        modelName: String
+    ) {
+        val captureId = UUID.randomUUID().toString()
+        val durationSec = (durationMs / 1000).toInt()
+        val apiKey = app.secureKeyStore.getApiKey() ?: return
+
+        val entry = CaptureEntry(
+            id = captureId,
+            title = "New Voice Note",
+            audioUri = file.absolutePath,
+            orgContent = "",
+            durationSeconds = durationSec,
+            status = CaptureStatus.PROCESSING
+        )
+        app.captureHistoryStore.addCapture(entry)
+
+        if (isNetworkAvailable()) {
+            try {
+                val audioBytes = file.readBytes()
+                val result = geminiRepository.parseAudioToOrg(apiKey, modelName, audioBytes, file.name, "${durationSec}s")
+                
+                result.onSuccess { content ->
+                    app.orgFileManager.appendToInbox(content, app.settingsDataStore.targetFilename.first())
+                    OrgzlySyncBroadcast.triggerSync(this@MainActivity)
+                    app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.SYNCED)
+                }.onFailure {
+                    app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.QUEUED, it.message)
+                    enqueueOfflineWorker(file, durationMs, captureId, modelName)
+                }
+            } catch (e: Exception) {
+                enqueueOfflineWorker(file, durationMs, captureId, modelName)
+                app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.QUEUED, e.message)
+            }
+        } else {
+            app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.QUEUED_NO_NETWORK)
+            enqueueOfflineWorker(file, durationMs, captureId, modelName)
+        }
+    }
+
+    private fun enqueueOfflineWorker(file: File, durationMs: Long, captureId: String, modelName: String) {
+        OfflineProcessingWorker.enqueue(
+            context = this,
+            audioUri = android.net.Uri.fromFile(file),
+            audioFilename = file.name,
+            durationSeconds = (durationMs / 1000).toInt(),
+            captureId = captureId,
+            modelName = modelName
+        )
+    }
+
+    private fun isNetworkAvailable(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val activeNetwork = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(activeNetwork) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isBound) {
+            unbindService(connection)
+            isBound = false
+        }
+    }
+}
