@@ -23,7 +23,8 @@ enum class CaptureStatus {
     QUEUED, 
     QUEUED_NO_NETWORK, 
     SYNCED, 
-    FAILED 
+    FAILED,
+    PAUSED
 }
 
 @Serializable
@@ -37,7 +38,8 @@ data class CaptureEntry(
     val orgContent: String,
     val durationSeconds: Int = 0,
     val status: CaptureStatus = CaptureStatus.PROCESSING,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val workRequestId: String? = null
 )
 
 class CaptureHistoryStore(private val context: Context) {
@@ -90,6 +92,18 @@ class CaptureHistoryStore(private val context: Context) {
                     title = title,
                     errorMessage = null
                 )
+                _captures.value = current
+                saveToFile(current)
+            }
+        }
+    }
+
+    suspend fun updateWorkRequestId(id: String, workRequestId: String?) {
+        mutex.withLock {
+            val current = _captures.value.toMutableList()
+            val index = current.indexOfFirst { it.id == id }
+            if (index != -1) {
+                current[index] = current[index].copy(workRequestId = workRequestId)
                 _captures.value = current
                 saveToFile(current)
             }

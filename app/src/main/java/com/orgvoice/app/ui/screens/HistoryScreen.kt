@@ -46,6 +46,8 @@ fun HistoryScreen(
     captures: List<CaptureEntry>,
     playerManager: AudioPlayerManager,
     onDeleteCapture: (String) -> Unit,
+    onPauseCapture: (String) -> Unit,
+    onResumeCapture: (String) -> Unit,
     snackbarHostState: SnackbarHostState = SnackbarHostState()
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -140,7 +142,9 @@ fun HistoryScreen(
                             CaptureCard(
                                 entry = capture,
                                 playerManager = playerManager,
-                                onDelete = { onDeleteCapture(capture.id) }
+                                onDelete = { onDeleteCapture(capture.id) },
+                                onPause = { onPauseCapture(capture.id) },
+                                onResume = { onResumeCapture(capture.id) }
                             )
                         }
                     }

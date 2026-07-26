@@ -59,6 +59,8 @@ fun OrgVoiceApp(
     captures: List<CaptureEntry>,
     playerManager: AudioPlayerManager,
     onDeleteCapture: (String) -> Unit,
+    onPauseCapture: (String) -> Unit,
+    onResumeCapture: (String) -> Unit,
     
     // Settings & Onboarding Args
     folderUri: String?,
@@ -139,7 +141,9 @@ fun OrgVoiceApp(
                 HistoryScreen(
                     captures = captures,
                     playerManager = playerManager,
-                    onDeleteCapture = onDeleteCapture
+                    onDeleteCapture = onDeleteCapture,
+                    onPauseCapture = onPauseCapture,
+                    onResumeCapture = onResumeCapture
                 )
             }
             composable(Route.Settings.route) {

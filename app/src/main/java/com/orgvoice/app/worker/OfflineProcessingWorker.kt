@@ -103,7 +103,7 @@ class OfflineProcessingWorker(
             durationSeconds: Int,
             captureId: String,
             modelName: String
-        ) {
+        ): java.util.UUID {
             val data = Data.Builder()
                 .putString(KEY_AUDIO_URI, audioUri.toString())
                 .putString(KEY_AUDIO_FILENAME, audioFilename)
@@ -127,6 +127,7 @@ class OfflineProcessingWorker(
                 .build()
 
             WorkManager.getInstance(context).enqueue(request)
+            return request.id
         }
     }
 }

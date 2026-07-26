@@ -237,7 +237,42 @@ class MainActivity : ComponentActivity() {
                     captures = captures,
                     playerManager = app.audioPlayerManager,
                     onDeleteCapture = { id -> 
-                        coroutineScope.launch { app.captureHistoryStore.deleteCapture(id) }
+                        coroutineScope.launch { 
+                            val entry = app.captureHistoryStore.getCaptures().first().find { it.id == id }
+                            entry?.workRequestId?.let { 
+                                WorkManager.getInstance(this@MainActivity).cancelWorkById(UUID.fromString(it))
+                            }
+                            entry?.audioUri?.let { uriStr ->
+                                try {
+                                    androidx.documentfile.provider.DocumentFile.fromSingleUri(this@MainActivity, android.net.Uri.parse(uriStr))?.delete()
+                                } catch (e: Exception) {}
+                            }
+                            app.captureHistoryStore.deleteCapture(id) 
+                        }
+                    },
+                    onPauseCapture = { id ->
+                        coroutineScope.launch {
+                            val entry = app.captureHistoryStore.getCaptures().first().find { it.id == id }
+                            entry?.workRequestId?.let {
+                                WorkManager.getInstance(this@MainActivity).cancelWorkById(UUID.fromString(it))
+                                app.captureHistoryStore.updateCaptureStatus(id, CaptureStatus.PAUSED, "Paused manually")
+                            }
+                        }
+                    },
+                    onResumeCapture = { id ->
+                        coroutineScope.launch {
+                            val entry = app.captureHistoryStore.getCaptures().first().find { it.id == id }
+                            if (entry != null) {
+                                app.captureHistoryStore.updateCaptureStatus(id, CaptureStatus.QUEUED, "Resumed")
+                                enqueueOfflineWorker(
+                                    android.net.Uri.parse(entry.audioUri),
+                                    android.net.Uri.parse(entry.audioUri).lastPathSegment ?: "audio.m4a",
+                                    (entry.durationSeconds * 1000).toLong(),
+                                    entry.id,
+                                    llmModel
+                                )
+                            }
+                        }
                     },
                     folderUri = folderUri,
                     targetFilename = targetFilename,
@@ -329,7 +364,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun enqueueOfflineWorker(uri: android.net.Uri, filename: String, durationMs: Long, captureId: String, modelName: String) {
-        OfflineProcessingWorker.enqueue(
+        val workId = OfflineProcessingWorker.enqueue(
             context = this,
             audioUri = uri,
             audioFilename = filename,
@@ -337,6 +372,10 @@ class MainActivity : ComponentActivity() {
             captureId = captureId,
             modelName = modelName
         )
+        val app = application as OrgVoiceApplication
+        kotlinx.coroutines.GlobalScope.launch {
+            app.captureHistoryStore.updateWorkRequestId(captureId, workId.toString())
+        }
     }
 
     private fun isNetworkAvailable(): Boolean {

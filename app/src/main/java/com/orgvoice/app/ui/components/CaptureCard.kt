@@ -27,12 +27,15 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Pause
 
 @Composable
 fun CaptureCard(
     entry: CaptureEntry,
     playerManager: AudioPlayerManager,
     onDelete: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -43,6 +46,7 @@ fun CaptureCard(
         CaptureStatus.PROCESSING, CaptureStatus.PROCESSING_GEMINI,
         CaptureStatus.PROCESSING_WRITING, CaptureStatus.PROCESSING_SYNCING -> MaterialTheme.colorScheme.primary
         CaptureStatus.FAILED -> MaterialTheme.colorScheme.error
+        CaptureStatus.PAUSED -> MaterialTheme.colorScheme.outline
     }
     
     val statusIcon = when (entry.status) {
@@ -51,6 +55,7 @@ fun CaptureCard(
         CaptureStatus.PROCESSING, CaptureStatus.PROCESSING_GEMINI,
         CaptureStatus.PROCESSING_WRITING, CaptureStatus.PROCESSING_SYNCING -> Icons.Default.Sync
         CaptureStatus.FAILED -> Icons.Default.Warning
+        CaptureStatus.PAUSED -> Icons.Default.Pause
     }
 
     val statusText = when (entry.status) {
@@ -62,6 +67,7 @@ fun CaptureCard(
         CaptureStatus.PROCESSING_WRITING -> "Writing File"
         CaptureStatus.PROCESSING_SYNCING -> "Syncing"
         CaptureStatus.FAILED -> "Failed"
+        CaptureStatus.PAUSED -> "Paused"
     }
 
     ElevatedCard(
@@ -232,6 +238,27 @@ fun CaptureCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )
+                }
+
+                if (entry.status == CaptureStatus.FAILED || entry.status == CaptureStatus.QUEUED || entry.status == CaptureStatus.QUEUED_NO_NETWORK || entry.status == CaptureStatus.PAUSED) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (entry.status == CaptureStatus.PAUSED) {
+                            TextButton(onClick = onResume) {
+                                Text("Resume")
+                            }
+                        } else {
+                            TextButton(onClick = onPause) {
+                                Text("Pause Retry")
+                            }
+                        }
+                        TextButton(onClick = onDelete, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                            Text("Delete")
+                        }
+                    }
                 }
             }
         }
