@@ -38,4 +38,17 @@ object OrgPromptBuilder {
             Please transcribe the attached audio and parse it into a valid Org-mode node following your rules.
         """.trimIndent()
     }
+
+    fun extractTitleFromOrgContent(orgContent: String): String {
+        val firstLine = orgContent.lines().firstOrNull { it.trimStart().startsWith("* ") } ?: return "New Voice Note"
+        
+        var title = firstLine.trimStart().removePrefix("*").trim()
+        if (title.startsWith("TODO ")) title = title.removePrefix("TODO").trim()
+        if (title.startsWith("DONE ")) title = title.removePrefix("DONE").trim()
+        
+        // Remove trailing tags like :Work:Phone:
+        title = title.replace(Regex("(:[a-zA-Z0-9_@]+)+:$"), "").trim()
+        
+        return title.ifEmpty { "New Voice Note" }
+    }
 }

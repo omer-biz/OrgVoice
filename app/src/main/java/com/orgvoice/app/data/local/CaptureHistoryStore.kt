@@ -79,6 +79,23 @@ class CaptureHistoryStore(private val context: Context) {
         }
     }
 
+    suspend fun updateCaptureContent(id: String, status: CaptureStatus, orgContent: String, title: String) {
+        mutex.withLock {
+            val current = _captures.value.toMutableList()
+            val index = current.indexOfFirst { it.id == id }
+            if (index != -1) {
+                current[index] = current[index].copy(
+                    status = status,
+                    orgContent = orgContent,
+                    title = title,
+                    errorMessage = null
+                )
+                _captures.value = current
+                saveToFile(current)
+            }
+        }
+    }
+
     suspend fun deleteCapture(id: String) {
         mutex.withLock {
             val current = _captures.value.toMutableList()

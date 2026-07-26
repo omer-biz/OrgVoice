@@ -287,9 +287,10 @@ class MainActivity : ComponentActivity() {
                     withContext(Dispatchers.Main) {
                         Toast.makeText(this@MainActivity, "Received and synced!", Toast.LENGTH_SHORT).show()
                     }
+                    val title = com.orgvoice.app.data.ai.OrgPromptBuilder.extractTitleFromOrgContent(content)
                     app.orgFileManager.appendToInbox(content, app.settingsDataStore.targetFilename.first())
                     OrgzlySyncBroadcast.triggerSync(this@MainActivity)
-                    app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.SYNCED)
+                    app.captureHistoryStore.updateCaptureContent(captureId, CaptureStatus.SYNCED, content, title)
                 }.onFailure {
                     withContext(Dispatchers.Main) {
                         Toast.makeText(this@MainActivity, "API error. Queued.", Toast.LENGTH_LONG).show()

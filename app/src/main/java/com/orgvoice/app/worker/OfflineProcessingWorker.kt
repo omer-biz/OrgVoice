@@ -60,14 +60,13 @@ class OfflineProcessingWorker(
 
             result.fold(
                 onSuccess = { orgContent ->
-                    app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.PROCESSING_WRITING)
+                    val title = com.orgvoice.app.data.ai.OrgPromptBuilder.extractTitleFromOrgContent(orgContent)
                     val targetFile = app.settingsDataStore.targetFilename.first()
                     app.orgFileManager.appendToInbox(orgContent, targetFile)
                     
-                    app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.PROCESSING_SYNCING)
                     OrgzlySyncBroadcast.triggerSync(applicationContext)
                     
-                    app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.SYNCED)
+                    app.captureHistoryStore.updateCaptureContent(captureId, CaptureStatus.SYNCED, orgContent, title)
                     Result.success()
                 },
                 onFailure = { e ->
