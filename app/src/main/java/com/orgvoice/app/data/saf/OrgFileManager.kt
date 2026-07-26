@@ -45,11 +45,10 @@ class OrgFileManager(
         root.findFile("recordings") ?: root.createDirectory("recordings")
     }
 
-    suspend fun createAudioFile(filename: String): Pair<Uri, ParcelFileDescriptor>? = withContext(Dispatchers.IO) {
+    suspend fun createAudioFile(filename: String): Uri? = withContext(Dispatchers.IO) {
         val recordingsDir = getOrCreateRecordingsDir() ?: return@withContext null
         val audioFile = recordingsDir.createFile("audio/mp4", filename) ?: return@withContext null
-        val pfd = context.contentResolver.openFileDescriptor(audioFile.uri, "w") ?: return@withContext null
-        Pair(audioFile.uri, pfd)
+        audioFile.uri
     }
 
     suspend fun appendToInbox(orgContent: String, targetFilename: String = "inbox.org") = withContext(Dispatchers.IO) {

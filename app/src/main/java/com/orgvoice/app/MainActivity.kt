@@ -48,7 +48,8 @@ class MainActivity : ComponentActivity() {
 
     private var audioService by androidx.compose.runtime.mutableStateOf<AudioRecordingService?>(null)
     private var isBound = false
-    private var currentAudioFile: File? = null
+    private var currentAudioUri: android.net.Uri? = null
+    private var currentAudioFilename: String = ""
     
     private var speechRecognizer: android.speech.SpeechRecognizer? = null
     private val _liveTranscription = kotlinx.coroutines.flow.MutableStateFlow("")
@@ -180,10 +181,18 @@ class MainActivity : ComponentActivity() {
                             speechRecognizer?.startListening(speechIntent)
 
                             val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date())
-                            val dir = File(filesDir, "recordings").apply { mkdirs() }
-                            currentAudioFile = File(dir, "$timestamp.m4a")
-                            android.util.Log.d("OrgVoice", "AudioService bound: ${audioService != null}")
-                            audioService?.startRecording(android.net.Uri.fromFile(currentAudioFile!!))
+                            currentAudioFilename = "$timestamp.m4a"
+                            coroutineScope.launch {
+                                val uri = app.orgFileManager.createAudioFile(currentAudioFilename)
+                                if (uri != null) {
+                                    currentAudioUri = uri
+                                    audioService?.startRecording(uri)
+                                } else {
+                                    withContext(Dispatchers.Main) {
+                                        Toast.makeText(this@MainActivity, "Please select an Org folder in Settings first!", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
                         } else {
                             val permissionsToRequest = mutableListOf(Manifest.permission.RECORD_AUDIO)
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -197,15 +206,17 @@ class MainActivity : ComponentActivity() {
                         if (audioService?.isRecording?.value == true) {
                             audioService?.stopRecording()
                         }
-                        val capturedFile = currentAudioFile
+                        val capturedUri = currentAudioUri
+                        val capturedFilename = currentAudioFilename
                         val finalDuration = audioService?.recordingDurationMs?.value ?: 0L
                         
-                        if (capturedFile != null) {
+                        if (capturedUri != null) {
                             coroutineScope.launch {
                                 processRecording(
                                     app,
                                     geminiRepository,
-                                    capturedFile,
+                                    capturedUri,
+                                    capturedFilename,
                                     finalDuration,
                                     llmModel
                                 )
@@ -218,8 +229,10 @@ class MainActivity : ComponentActivity() {
                         if (audioService?.isRecording?.value == true) {
                             audioService?.stopRecording()
                         }
-                        currentAudioFile?.delete()
-                        currentAudioFile = null
+                        currentAudioUri?.let { uri ->
+                            androidx.documentfile.provider.DocumentFile.fromSingleUri(this@MainActivity, uri)?.delete()
+                        }
+                        currentAudioUri = null
                     },
                     captures = captures,
                     playerManager = app.audioPlayerManager,
@@ -257,7 +270,8 @@ class MainActivity : ComponentActivity() {
     private suspend fun processRecording(
         app: OrgVoiceApplication,
         geminiRepository: GeminiRepository,
-        file: File,
+        uri: android.net.Uri,
+        filename: String,
         durationMs: Long,
         modelName: String
     ) {
@@ -268,7 +282,7 @@ class MainActivity : ComponentActivity() {
         val entry = CaptureEntry(
             id = captureId,
             title = "New Voice Note",
-            audioUri = file.absolutePath,
+            audioUri = uri.toString(),
             orgContent = "",
             durationSeconds = durationSec,
             status = CaptureStatus.PROCESSING
@@ -280,8 +294,8 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this@MainActivity, "Sending to Gemini...", Toast.LENGTH_SHORT).show()
             }
             try {
-                val audioBytes = file.readBytes()
-                val result = geminiRepository.parseAudioToOrg(apiKey, modelName, audioBytes, file.name, "${durationSec}s")
+                val audioBytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
+                val result = geminiRepository.parseAudioToOrg(apiKey, modelName, audioBytes, filename, "${durationSec}s")
                 
                 result.onSuccess { content ->
                     withContext(Dispatchers.Main) {
@@ -296,13 +310,13 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this@MainActivity, "API error. Queued.", Toast.LENGTH_LONG).show()
                     }
                     app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.QUEUED, it.message)
-                    enqueueOfflineWorker(file, durationMs, captureId, modelName)
+                    enqueueOfflineWorker(uri, filename, durationMs, captureId, modelName)
                 }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@MainActivity, "Processing error. Queued.", Toast.LENGTH_LONG).show()
                 }
-                enqueueOfflineWorker(file, durationMs, captureId, modelName)
+                enqueueOfflineWorker(uri, filename, durationMs, captureId, modelName)
                 app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.QUEUED, e.message)
             }
         } else {
@@ -310,15 +324,15 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this@MainActivity, "No network. Queued.", Toast.LENGTH_LONG).show()
             }
             app.captureHistoryStore.updateCaptureStatus(captureId, CaptureStatus.QUEUED_NO_NETWORK)
-            enqueueOfflineWorker(file, durationMs, captureId, modelName)
+            enqueueOfflineWorker(uri, filename, durationMs, captureId, modelName)
         }
     }
 
-    private fun enqueueOfflineWorker(file: File, durationMs: Long, captureId: String, modelName: String) {
+    private fun enqueueOfflineWorker(uri: android.net.Uri, filename: String, durationMs: Long, captureId: String, modelName: String) {
         OfflineProcessingWorker.enqueue(
             context = this,
-            audioUri = android.net.Uri.fromFile(file),
-            audioFilename = file.name,
+            audioUri = uri,
+            audioFilename = filename,
             durationSeconds = (durationMs / 1000).toInt(),
             captureId = captureId,
             modelName = modelName
